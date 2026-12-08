@@ -12,6 +12,15 @@ MONTHLY_PATH = "data/processed/ais_monthly_grid_2024.csv"
 CLUSTER_PROFILE_OUT = "data/processed/khanhhoa_cluster_profiles.csv"
 SEASONAL_OUT = "data/processed/khanhhoa_seasonal_dynamics.csv"
 
+NE_MONTHS = [
+    11,
+    12,
+    1,
+    2,
+    3,
+    4,
+]  # Thống nhất chuẩn T11-T4 với analyze_monsoon_shifts.py
+
 
 def compute_fast_density_compactness(G, df_nodes, label_col, k=10):
     """Đo khoảng cách đường biển trung bình tới k láng giềng cùng cụm (đánh giá cụm phi lồi)."""
@@ -63,20 +72,29 @@ def run_spatiotemporal_analysis():
         comp = compute_fast_density_compactness(G, clusters_df, col, k=10)
         print(f"   * {name}: Khoảng cách đường biển nội cụm TB (k=10) = {comp:.2f} km")
 
-    # Hồ sơ đặc trưng không gian từng cụm của Adaptive NS-DBSCAN
+    # Hồ sơ đặc trưng không gian từng cụm (tâm tính theo trọng số giờ đánh bắt)
     valid_clusters = clusters_df[clusters_df["cluster_adaptive_ns"] != -1].copy()
+    valid_clusters["w_lat"] = (
+        valid_clusters["node_lat"] * valid_clusters["total_fishing_hours"]
+    )
+    valid_clusters["w_lon"] = (
+        valid_clusters["node_lon"] * valid_clusters["total_fishing_hours"]
+    )
     profiles = (
         valid_clusters.groupby("cluster_adaptive_ns", as_index=False)
         .agg(
             num_nodes=("node_r", "count"),
-            center_lat=("node_lat", "mean"),
-            center_lon=("node_lon", "mean"),
+            w_lat_sum=("w_lat", "sum"),
+            w_lon_sum=("w_lon", "sum"),
             total_hours=("total_fishing_hours", "sum"),
             mean_active_months=("active_months", "mean"),
             mean_adaptive_eps_km=("adaptive_eps_km", "mean"),
         )
         .sort_values("total_hours", ascending=False)
     )
+    profiles["center_lat"] = profiles["w_lat_sum"] / profiles["total_hours"]
+    profiles["center_lon"] = profiles["w_lon_sum"] / profiles["total_hours"]
+    profiles = profiles.drop(columns=["w_lat_sum", "w_lon_sum"])
     profiles["hours_share_pct"] = (
         profiles["total_hours"] / clusters_df["total_fishing_hours"].sum() * 100.0
     ).round(2)
@@ -91,7 +109,7 @@ def run_spatiotemporal_analysis():
             f"Hoạt động TB {row['mean_active_months']:.1f} tháng/năm"
         )
 
-    # Phân tích biến động theo tháng & mùa gió (Đông Bắc: T10-T3 vs Tây Nam: T4-T9)
+    # Phân tích biến động theo tháng & mùa gió (Đông Bắc: T11-T4 vs Tây Nam: T5-T10)
     merged_m = monthly_df.merge(
         clusters_df[["node_r", "node_c", "cluster_adaptive_ns"]],
         on=["node_r", "node_c"],
@@ -99,16 +117,19 @@ def run_spatiotemporal_analysis():
     )
     merged_m = merged_m[merged_m["cluster_adaptive_ns"] != -1].copy()
     merged_m["season"] = np.where(
-        merged_m["month"].isin([10, 11, 12, 1, 2, 3]),
-        "Mùa gió Đông Bắc (T10-T3)",
-        "Mùa gió Tây Nam (T4-T9)",
+        merged_m["month"].isin(NE_MONTHS),
+        "Mùa gió Đông Bắc (T11-T4)",
+        "Mùa gió Tây Nam (T5-T10)",
+    )
+    merged_m["cell_id"] = (
+        merged_m["node_r"].astype(str) + "_" + merged_m["node_c"].astype(str)
     )
 
     seasonal_summary = merged_m.groupby(
         ["cluster_adaptive_ns", "season"], as_index=False
     ).agg(
         seasonal_hours=("fishing_hours", "sum"),
-        active_cells=("node_r", "nunique"),
+        active_cells=("cell_id", "nunique"),
     )
     seasonal_summary.to_csv(SEASONAL_OUT, index=False)
 
