@@ -13,6 +13,8 @@ LON_MIN, LON_MAX = 108.5, 111.0
 def extract_region():
     os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
     files = sorted(glob.glob(os.path.join(DATA_DIR, "*.csv")))
+    if not files:
+        raise FileNotFoundError(f"Không tìm thấy file CSV ngày nào trong '{DATA_DIR}'.")
     print(f"Tìm thấy {len(files)} file dữ liệu ngày.")
 
     chunks = []
